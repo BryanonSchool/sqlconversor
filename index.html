@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Supabase SQL Corrector & RLS Generator</title>
+    <title>Supabase SQL Corrector</title>
     <style>
         :root {
             --bg-color: #1c1c1c;
@@ -42,10 +42,6 @@
             margin-bottom: 10px;
         }
 
-        header p {
-            color: var(--text-muted);
-        }
-
         .container {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -82,7 +78,7 @@
             flex: 1;
             min-height: 350px;
             background-color: #181818;
-            color: #4af626; /* Cor estilo terminal */
+            color: #4af626;
             border: 1px solid var(--border-color);
             border-radius: 4px;
             padding: 12px;
@@ -92,15 +88,32 @@
             outline: none;
         }
 
-        textarea:focus {
-            border-color: var(--accent-color);
-        }
-
-        .actions {
-            grid-column: 1 / -1;
+        .controls {
             display: flex;
             justify-content: center;
+            align-items: center;
+            gap: 15px;
             margin: 20px 0;
+            background-color: var(--card-bg);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+        }
+
+        /* Estilo do Checkbox / Toggle */
+        .toggle-container {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        input[type="checkbox"] {
+            width: 18px;
+            height: 18px;
+            accent-color: var(--accent-color);
+            cursor: pointer;
         }
 
         button {
@@ -127,52 +140,43 @@
             font-size: 0.8rem;
             border-radius: 4px;
         }
-
-        .btn-copy:hover {
-            background-color: rgba(62, 207, 142, 0.1);
-        }
-
-        footer {
-            text-align: center;
-            margin-top: 30px;
-            color: var(--text-muted);
-            font-size: 0.85rem;
-        }
     </style>
 </head>
 <body>
 
     <header>
         <h1>Supabase SQL Corrector</h1>
-        <p>Cole seu SQL original/antigo e converta automaticamente para o padrão PostgreSQL do Supabase com RLS ativo.</p>
+        <p>Converta seu SQL para o padrão PostgreSQL do Supabase.</p>
     </header>
+
+    <div class="controls">
+        <label class="toggle-container">
+            <input type="checkbox" id="toggle-rls" checked>
+            Adicionar comandos de RLS e Policies
+        </label>
+        <button onclick="processSQL()">Converter SQL</button>
+    </div>
 
     <div class="container">
         <div class="editor-box">
-            <label for="input-sql">SQL Incorreto / Antigo</label>
-            <textarea id="input-sql" placeholder="CREATE TABLE Exemplo (&#10; id INT PRIMARY KEY,&#10; nome VARCHAR,&#10; valor FLOAT,&#10;);"></textarea>
+            <label for="input-sql">SQL Original</label>
+            <textarea id="input-sql" placeholder="Cole seu SQL aqui..."></textarea>
         </div>
 
         <div class="editor-box">
             <label for="output-sql">
-                SQL Corrigido (Pronto para o Supabase)
+                SQL Corrigido
                 <button class="btn-copy" onclick="copySQL()">Copiar</button>
             </label>
-            <textarea id="output-sql" readonly placeholder="O SQL corrigido aparecerá aqui..."></textarea>
+            <textarea id="output-sql" readonly></textarea>
         </div>
     </div>
-
-    <div class="actions">
-        <button onclick="processSQL()">Corrigir SQL e Ativar RLS</button>
-    </div>
-
-    <footer>
-        <p>Feito para compatibilidade com Supabase & PostgreSQL</p>
-    </footer>
 
     <script>
         function processSQL() {
             let input = document.getElementById('input-sql').value;
+            let enableRLS = document.getElementById('toggle-rls').checked;
+
             if (!input.trim()) {
                 alert('Por favor, insira algum código SQL primeiro.');
                 return;
@@ -180,25 +184,24 @@
 
             let sql = input;
 
-            // 1. Remove vírgulas sobrando antes do fechamento de parênteses: ", )" ou ",\n)"
+            // 1. Remove vírgulas sobrando
             sql = sql.replace(/,\s*(\))/g, '$1');
 
-            // 2. Converte VARCHAR ou VARCHAR(X) para TEXT (Padrão recomendado no Postgres/Supabase)
+            // 2. Converte tipos
             sql = sql.replace(/\bVARCHAR\b(\(\d+\))?/gi, 'TEXT');
-
-            // 3. Converte FLOAT ou DOUBLE para NUMERIC(10,2) para melhor precisão monetária
             sql = sql.replace(/\bFLOAT\b/gi, 'NUMERIC(10,2)');
             sql = sql.replace(/\bDOUBLE\b/gi, 'NUMERIC(10,2)');
+            sql = sql.replace(/\bcpf\s+(INT|INTEGER)/gi, 'cpf TEXT'); 
+            sql = sql.replace(/duracao_em_meses\s+TIME/gi, 'duracao_em_meses INT'); 
 
-            // 4. Correções de regras de negócios comuns (Ex: do seu exemplo antigo)
-            sql = sql.replace(/\bcpf\s+(INT|INTEGER)/gi, 'cpf TEXT'); // CPF nunca deve ser INT
-            sql = sql.replace(/duracao_em_meses\s+TIME/gi, 'duracao_em_meses INT'); // Tempo em meses é INT
-
-            // 5. Ajustar chaves estrangeiras mal mapeadas do exemplo
+            // 3. Ajusta FKs específicas do contexto anterior
             sql = sql.replace(/REFERENCES\s+Treinador\s*\(cpf_treinador\)/gi, 'REFERENCES Treinador(cpf)');
             sql = sql.replace(/REFERENCES\s+Plano\s*\(codigo_plano\)/gi, 'REFERENCES Plano(codigo)');
 
-            // 6. Mapear todas as tabelas criadas no script para gerar o RLS
+            // 4. Garante que linhas de ALTER TABLE terminem com ponto e vírgula
+            sql = sql.replace(/(ALTER\s+TABLE\s+.*?[^\s;])\s*(?=\n|$)/gi, '$1;\n');
+
+            // 5. Mapeia as tabelas para o RLS
             const tableRegex = /CREATE\s+TABLE\s+(\w+)/gi;
             let match;
             const tables = [];
@@ -207,20 +210,20 @@
                 tables.push(match[1]);
             }
 
-            // 7. Se encontrou tabelas, injeta os comandos de RLS e Policies no final
-            if (tables.length > 0) {
+            // 6. Condicional para injetar o RLS
+            if (enableRLS && tables.length > 0) {
                 sql += '\n\n-- ==========================================\n';
-                sql += '-- 3. Ativação do RLS (Row Level Security)\n';
+                sql += '-- Ativação do RLS (Row Level Security)\n';
                 sql += '-- ==========================================\n';
                 tables.forEach(table => {
                     sql += `ALTER TABLE ${table} ENABLE ROW LEVEL SECURITY;\n`;
                 });
 
                 sql += '\n-- ==========================================\n';
-                sql += '-- 4. Políticas de Segurança Padrão (Policies)\n';
+                sql += '-- Políticas de Segurança Padrão (Policies)\n';
                 sql += '-- ==========================================\n';
                 tables.forEach(table => {
-                    sql += `-- Permissão de Leitura Pública para a tabela: ${table}\n`;
+                    sql += `-- Permissão de Leitura Pública para: ${table}\n`;
                     sql += `CREATE POLICY "Leitura pública de ${table}" \nON ${table} FOR SELECT \nUSING (true);\n\n`;
                 });
             }
@@ -234,7 +237,6 @@
             
             outputText.select();
             document.execCommand('copy');
-            alert('SQL copiado para a área de transferência!');
         }
     </script>
 </body>
